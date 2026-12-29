@@ -1,0 +1,5 @@
+[package]
+name = "mytest"
+version = "0.1.0"
+edition = "2021"
+description = "A service to test systemw with: it answers on a port and stops on Ctrl-Break"
