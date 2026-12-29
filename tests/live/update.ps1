@@ -2,7 +2,7 @@
 # is cut off is undone. The same rules as run.ps1's apply.
 param([string]$Bin = "$(& 'C:\Program Files\nova-nix\bin\nova-nix.exe' build "$PSScriptRoot\..\..\..\..\..\.." -A systemw --store daemon --no-out-link)\bin")
 $script:bad = 0
-function Test-That($what, $ok) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:bad++ } }
+function Test-That($what, $ok) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:said; $script:bad++ } }
 function Switch-To($name) { $script:said = & "$Bin\systemw.exe" switch "$PSScriptRoot\$name.nix" 2>&1 | ForEach-Object { "$_" }; $LASTEXITCODE -eq 0 }
 function Get-Service-Pid($name) { (Get-CimInstance Win32_Service -Filter "Name='$name'").ProcessId }
 function Get-Path($name) { (Get-CimInstance Win32_Service -Filter "Name='$name'").PathName }

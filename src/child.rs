@@ -266,7 +266,7 @@ impl Started {
 }
 
 /// The processes that listen on a port, on IPv4 or IPv6.
-fn listeners(port: u16) -> Vec<u32> {
+pub fn listeners(port: u16) -> Vec<u32> {
     fn table(family: u32) -> Vec<u32> {
         let mut size = 16 * 1024u32;
         for _ in 0..8 {

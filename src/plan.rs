@@ -70,7 +70,7 @@ mod tests {
             let unit = Unit::example(name, requires);
             (name.to_string(), Entry { hash: hash.repeat(16), unit })
         });
-        Manifest { format: 1, services: services.collect(), ..Default::default() }
+        Manifest { format: 2, services: services.collect(), ..Default::default() }
     }
 
     #[test]

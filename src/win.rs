@@ -12,6 +12,9 @@ use windows_sys::Win32::Security::{
     GetAce, LookupAccountNameW, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE,
     OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES,
 };
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
     INVALID_FILE_ATTRIBUTES,
@@ -144,6 +147,26 @@ pub fn protected_dir(path: &Path, sddl: &str) -> Result<()> {
         return Err(format!("{shown} is owned by {owner}, not by SYSTEM or Administrators; move it away"));
     }
     Ok(())
+}
+
+/// Every process: its parent, and its program's file name. It takes no rights.
+pub fn processes() -> std::collections::BTreeMap<u32, (u32, String)> {
+    let mut all = std::collections::BTreeMap::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+            return all;
+        }
+        let snapshot = Owned(snapshot);
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot.0, &mut entry) != 0;
+        while more {
+            all.insert(entry.th32ProcessID, (entry.th32ParentProcessID, from_wide(entry.szExeFile.as_ptr())));
+            more = Process32NextW(snapshot.0, &mut entry) != 0;
+        }
+    }
+    all
 }
 
 const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
@@ -280,6 +303,11 @@ pub fn first_since_boot() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_this_process() {
+        assert!(processes()[&std::process::id()].1.ends_with(".exe"));
+    }
 
     #[test]
     fn hashes_are_sha256() {

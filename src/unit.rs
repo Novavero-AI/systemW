@@ -78,6 +78,10 @@ pub struct Unit {
     /// When a timer starts it, as systemd's OnCalendar says it.
     pub start_at: Option<String>,
     pub timer: Timer,
+    /// TCP ports it takes for itself, so that a switch is refused where another
+    /// program has one. Left out where empty, for the systemw of older generations.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub listens: Vec<u16>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -95,25 +99,49 @@ pub struct Fetched {
     pub sha256: String,
 }
 
-/// A release of nova-nix, and its installer.
+/// A release of nova-nix.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NovaNix {
     pub version: String,
     pub archive: Fetched,
-    pub installer: Fetched,
+    /// Format 1 had one, which nothing reads any more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installer: Option<Fetched>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+/// A generation. Its text is in the format it was read in, since the programs of
+/// an older generation read what this one writes for them after a rollback.
+#[derive(Clone, Debug, Default)]
 pub struct Manifest {
     pub format: u32,
     /// The store path of the systemw this generation is run by.
     pub package: String,
     /// The nova-nix the PC is to have, where the configuration names one.
-    #[serde(default)]
     pub nix: Option<NovaNix>,
     pub services: BTreeMap<String, Entry>,
+}
+
+/// The format this systemw's configurations give.
+pub const FORMAT: u32 = 2;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Format1 {
+    format: u32,
+    package: String,
+    #[serde(default)]
+    nix: Option<NovaNix>,
+    services: BTreeMap<String, Entry>,
+}
+
+/// Each kind of thing a generation holds is a section.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Format2 {
+    format: u32,
+    package: String,
+    sections: BTreeMap<String, serde_json::Value>,
 }
 
 pub fn scm_name(name: &str) -> String {
@@ -195,15 +223,51 @@ impl Manifest {
     pub fn read(path: &std::path::Path) -> Result<Manifest> {
         let shown = path.display();
         let text = std::fs::read_to_string(path).map_err(|e| format!("reading {shown}: {e}"))?;
-        let manifest: Manifest = serde_json::from_str(&text).map_err(|e| format!("{shown}: {e}"))?;
+        Manifest::parse(&text).map_err(|e| format!("{shown}: {e}"))
+    }
+
+    pub fn parse(text: &str) -> Result<Manifest> {
+        let say = |e: serde_json::Error| e.to_string();
+        let value: serde_json::Value = serde_json::from_str(text).map_err(say)?;
+        let manifest = match value.get("format").and_then(|f| f.as_u64()) {
+            Some(1) => {
+                let Format1 { format, package, nix, services } = serde_json::from_value(value).map_err(say)?;
+                Manifest { format, package, nix, services }
+            }
+            Some(2) => {
+                let Format2 { format, package, sections } = serde_json::from_value(value).map_err(say)?;
+                let mut manifest = Manifest { format, package, ..Default::default() };
+                for (name, section) in sections {
+                    let within = |e: serde_json::Error| format!("the section {name}: {e}");
+                    match name.as_str() {
+                        "services" => manifest.services = serde_json::from_value(section).map_err(within)?,
+                        "novaNix" => manifest.nix = Some(serde_json::from_value(section).map_err(within)?),
+                        _ => return Err(format!("the generation has the section '{name}', which this systemw does not know")),
+                    }
+                }
+                manifest
+            }
+            _ => return Err(format!("the generation has format {}, and this systemw reads 1 and 2", value["format"])),
+        };
         manifest.check()?;
         Ok(manifest)
     }
 
-    pub fn check(&self) -> Result<()> {
-        if self.format != 1 {
-            return Err(format!("the generation has format {}, and this systemw reads 1", self.format));
+    pub fn text(&self) -> Result<String> {
+        let (format, package) = (self.format, self.package.clone());
+        if format == 1 {
+            let old = Format1 { format, package, nix: self.nix.clone(), services: self.services.clone() };
+            return serde_json::to_string_pretty(&old).map_err(|e| e.to_string());
         }
+        let mut sections = BTreeMap::new();
+        sections.insert("services".to_owned(), serde_json::to_value(&self.services).map_err(|e| e.to_string())?);
+        if let Some(nix) = &self.nix {
+            sections.insert("novaNix".to_owned(), serde_json::to_value(nix).map_err(|e| e.to_string())?);
+        }
+        serde_json::to_string_pretty(&Format2 { format, package, sections }).map_err(|e| e.to_string())
+    }
+
+    pub fn check(&self) -> Result<()> {
         for (name, entry) in &self.services {
             if *name != entry.unit.name {
                 return Err(format!("the service {name} is named {} in its unit", entry.unit.name));
@@ -235,6 +299,35 @@ impl Unit {
             binds_to: vec![], wants: vec![], after: vec![], ready: None, remain_after_exit: false,
             restart: Restart::OnFailure, restart_sec: 5, timeout_start_sec: 90, timeout_stop_sec: 30,
             start_at: None, timer: Timer { persistent: true, randomized_delay_sec: 0 },
+            listens: vec![],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(format: u32) -> Manifest {
+        let entry = Entry { hash: "0123456789abcdef".into(), unit: Unit::example("a", &[]) };
+        Manifest { format, package: "p".into(), services: [("a".to_owned(), entry)].into(), ..Default::default() }
+    }
+
+    #[test]
+    fn each_format_is_written_as_it_was_read() {
+        for format in [1, 2] {
+            let text = manifest(format).text().unwrap();
+            assert_eq!(text.contains("sections"), format == 2);
+            // What an older systemw would refuse as unknown.
+            assert!(!text.contains("listens"));
+            assert_eq!(Manifest::parse(&text).unwrap().text().unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn what_is_not_known_is_refused_by_name() {
+        let refused = |text: &str| Manifest::parse(text).unwrap_err();
+        assert!(refused(r#"{"format":2,"package":"p","sections":{"services":{},"firewall":{}}}"#).contains("'firewall'"));
+        assert!(refused(r#"{"format":3}"#).contains("format 3"));
     }
 }

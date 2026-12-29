@@ -6,10 +6,10 @@
 //!                                     manifest in FILE would change
 //!   arguments of the service: NUMBER, --uninstall, or none to undo a switch that
 //!   was cut off, which is also how Windows starts it again where it crashed
-use systemw::child::{command_line, quote};
+use systemw::child::{command_line, listeners, quote};
 use systemw::plan::{self, Plan};
 use systemw::scm::{self, Registration, Scm};
-use systemw::unit::{scm_name, Account, Kind, Manifest};
+use systemw::unit::{scm_name, Account, Kind, Manifest, Unit, FORMAT};
 use systemw::{paths, svc, win, Result};
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -89,7 +89,44 @@ fn work_out(scm: &Scm, wanted: &Manifest) -> Result<Plan> {
             return Err(format!("there is a service {service} that systemw did not make; nothing has changed"));
         }
     }
+    for name in plan.add.iter().chain(&plan.change) {
+        check_program(&wanted.services[name].unit)?;
+        check_ports(scm, &wanted.services[name].unit)?;
+    }
     Ok(plan)
+}
+
+/// Refuses a service whose program is not there.
+fn check_program(unit: &Unit) -> Result<()> {
+    let program = &unit.argv[0];
+    if Path::new(program).is_file() {
+        return Ok(());
+    }
+    let how = if program.to_lowercase().replace('\\', "/").ends_with("/system32/openssh/sshd.exe") {
+        "; Windows installs it with: Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0"
+    } else { "" };
+    Err(format!("{}: there is no {program}{how}; nothing has changed", unit.name))
+}
+
+/// Refuses a service whose port a program has that is not of a service of ours.
+/// One of ours may be about to change, and gives it up then.
+fn check_ports(scm: &Scm, unit: &Unit) -> Result<()> {
+    if unit.listens.is_empty() {
+        return Ok(());
+    }
+    let processes = win::processes();
+    let ours: Vec<u32> = scm::ours(scm)?.keys().filter_map(|s| scm.status(s).ok()).map(|s| s.pid).filter(|p| *p != 0).collect();
+    for port in &unit.listens {
+        for pid in listeners(*port) {
+            // The program of a service is below its host.
+            let mut above = std::iter::successors(Some(pid), |p| processes.get(p).map(|(parent, _)| *parent)).take(8);
+            if !above.any(|p| ours.contains(&p)) {
+                let who = processes.get(&pid).map_or("a program", |(_, name)| name);
+                return Err(format!("{} takes port {port}, which {who} (process {pid}) listens on; nothing has changed", unit.name));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn apply(scm: &Scm, wanted: &Manifest) -> Result<()> {
@@ -144,8 +181,7 @@ fn apply(scm: &Scm, wanted: &Manifest) -> Result<()> {
         scm.start(&name, ends)?;
         say(&format!("started {name}"));
     }
-    let text = serde_json::to_string_pretty(wanted).map_err(|e| e.to_string())?;
-    paths::write_whole(&paths::active(), &text)?;
+    paths::write_whole(&paths::active(), &wanted.text()?)?;
     bring_manager(scm, &wanted.package)
 }
 
@@ -197,7 +233,7 @@ fn forget_old_units(scm: &Scm) -> Result<()> {
 }
 
 fn nothing() -> Manifest {
-    Manifest { format: 1, ..Default::default() }
+    Manifest { format: FORMAT, ..Default::default() }
 }
 
 fn manifest_or_nothing(generation: Option<u32>) -> Result<Manifest> {

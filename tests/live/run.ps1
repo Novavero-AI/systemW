@@ -4,7 +4,7 @@
 #   tests\live\run.ps1 [-Bin DIR]   DIR holds systemw.exe
 param([string]$Bin = "$(& 'C:\Program Files\nova-nix\bin\nova-nix.exe' build "$PSScriptRoot\..\..\..\..\..\.." -A systemw --store daemon --no-out-link)\bin")
 $script:bad = 0
-function Test-That($what, $ok) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:bad++ } }
+function Test-That($what, $ok) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:said; $script:bad++ } }
 function Switch-To($name) { $script:said = & "$Bin\systemw.exe" switch "$PSScriptRoot\$name.nix" 2>&1 | ForEach-Object { "$_" }; $LASTEXITCODE -eq 0 }
 function Get-Reply($port) { try { $c = [Net.Sockets.TcpClient]::new('127.0.0.1', $port); $r = [IO.StreamReader]::new($c.GetStream()).ReadLine(); $c.Dispose(); $r -eq 'hello from mytest' } catch { $false } }
 function Get-State($name) { "$((Get-Service "nix-$name" -ErrorAction SilentlyContinue).Status)" }

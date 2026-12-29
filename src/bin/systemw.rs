@@ -154,8 +154,7 @@ fn switch(path: &str, shown: Option<&str>) -> Result<()> {
     let known = in_force(&built);
     let number = known.unwrap_or_else(|| generations().last().map_or(1, |n| n + 1));
     if known.is_none() {
-        let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
-        paths::write_whole(&paths::manifest(number), &text)?;
+        paths::write_whole(&paths::manifest(number), &manifest.text()?)?;
         build(path, Some(&link(number)))?;
     }
     println!("generation {number}:");

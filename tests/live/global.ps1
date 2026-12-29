@@ -1,10 +1,10 @@
 # Tests the PC's own configuration, C:\ProgramData\nova-nix: edit, switch,
 # rollback --to and who may write it. Windows' prompt is not tested, since this
-# runs as administrator. The rules of run.ps1 apply, and there must be no such
-# folder: it is made here, and removed at the end.
+# runs as administrator. The rules of run.ps1 apply, and the folder must be
+# empty or not there: files are made in it here, and removed at the end.
 param([string]$Bin = "$(& 'C:\Program Files\nova-nix\bin\nova-nix.exe' build "$PSScriptRoot\..\..\..\..\..\.." -A systemw --store daemon --no-out-link)\bin")
 $folder = 'C:\ProgramData\nova-nix'
-if (Test-Path $folder) { "$folder is there; this test would change it"; exit 1 }
+if (Get-ChildItem $folder -Force -ErrorAction SilentlyContinue) { "$folder holds files; this test would change them"; exit 1 }
 $script:bad = 0
 function Test-That($what, $ok) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:said; $script:bad++ } }
 function Invoke-Systemw { $script:said = & "$Bin\systemw.exe" @args 2>&1 | ForEach-Object { "$_" }; $LASTEXITCODE -eq 0 }
@@ -32,6 +32,6 @@ Test-That 'and to none that is not there' (-not (Invoke-Systemw rollback --to 99
 $null = icacls "$folder\off.nix" /grant '*S-1-5-32-545:(M)'
 Test-That 'a file that any user can change is refused' (-not (Invoke-Systemw switch) -and "$script:said" -match 'S-1-5-32-545')
 Test-That 'remove removes everything' ((Invoke-Systemw remove) -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue))
-Remove-Item "$folder\configuration.nix", "$folder\off.nix"; Remove-Item $folder
+Remove-Item "$folder\configuration.nix", "$folder\off.nix"
 Remove-Item "$work\text", "$work\editor.cmd"; Remove-Item $work
 if ($script:bad) { "$script:bad failed"; exit 1 } else { 'all passed' }

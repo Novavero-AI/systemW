@@ -22,7 +22,7 @@ in
     hostKeys = mkOption {
       type = types.nonEmptyListOf types.str;
       default = [ "__PROGRAMDATA__/ssh/ssh_host_ed25519_key" "__PROGRAMDATA__/ssh/ssh_host_ecdsa_key" ];
-      description = "The keys this PC shows clients; those Windows' own sshd made, unless set.";
+      description = "The keys this PC shows clients. sshd makes the default ones where they are missing; others have to be there.";
     };
     settings = mkOption { type = types.attrsOf (types.oneOf [ types.bool types.int types.str ]); default = { }; };
     extraConfig = mkOption {
@@ -47,6 +47,8 @@ in
       type = "native";
       # It starts a session as the user who signs in.
       account = "system";
+      # On an address of its own it can share a port, and sshd says where not.
+      listens = lib.mkIf (cfg.listenAddresses == [ ]) cfg.ports;
       argv = [ cfg.program "-f" "${builtins.toFile "sshd_config" text}" ];
     };
   };

@@ -50,6 +50,11 @@ let
         persistent = mkOption { type = types.bool; default = true; description = "Whether a time that passed while the PC was off is made up for."; };
         randomizedDelaySec = mkOption { type = types.ints.unsigned; default = 0; };
       };
+      listens = mkOption {
+        type = types.listOf types.port;
+        default = [ ];
+        description = "TCP ports it takes for itself. A switch is refused where a program other than a service of systemw's has one.";
+      };
       timeoutStartSec = mkOption { type = types.ints.between 1 86400; default = 90; };
       timeoutStopSec = mkOption { type = types.ints.between 1 600; default = 30; };
     };
@@ -60,9 +65,9 @@ in
   options.systemw.package = mkOption { type = types.package; description = "The systemw that runs the services."; };
   options.system.manifest = mkOption { type = types.attrsOf types.anything; internal = true; };
 
-  config.system.manifest.format = 1;
+  config.system.manifest.format = 2;
   config.system.manifest.package = "${config.systemw.package}";
-  config.system.manifest.services = lib.mapAttrs (
+  config.system.manifest.sections.services = lib.mapAttrs (
     name: s:
     let
       unit = { inherit name; } // builtins.removeAttrs s [ "enable" "_module" ];

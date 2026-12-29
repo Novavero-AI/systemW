@@ -251,9 +251,10 @@ account of nova-nix's service can write the store. Everything else is in
 ## Limits
 
 - `ready` is the way to have a program that fails just after its start undo a switch.
-- `nova.nix` updates nova-nix with its installer, as the administrator who runs the
-  switch. An update has not been tested against a newer release yet.
-- Not tested yet: Windows' prompt, the order that `after` gives at boot, and how services stop when
+- `nova.nix` has the release it names install itself, which takes one after 0.25. This
+  has not been tested yet, since it takes a release newer than the one installed.
+- Not tested yet: Windows' prompt, the order that `after` gives at boot, a login over
+  `services.openssh` as a user who is no administrator, and how services stop when
   Windows shuts down.
 - nova-nix's service starts about two minutes after Windows. A switch before that may fail.
 - There is no socket activation, reload or resource limit, and no service of a user's.
@@ -261,5 +262,5 @@ account of nova-nix's service can write the store. Everything else is in
 ## Tests
 
 `nova-nix build . -A systemw --store daemon` runs the unit tests. `run.ps1`,
-`update.ps1` and `global.ps1` in `tests/live` register services on the PC and remove
-them again.
+`update.ps1`, `global.ps1` and `openssh.ps1` in `tests/live` register services on the PC
+and remove them again. They need a window that runs as administrator.
