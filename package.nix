@@ -52,27 +52,19 @@ let
   # The program the live tests and the example run as their services.
   mytest = crate ./tests/mytest { pname = "mytest"; };
 
-  # nixpkgs' lib alone, for its module system.  It is fetched only where a
-  # configuration is evaluated.
-  nixpkgsLib = import (
-    builtins.fetchTarball {
-      url = "https://github.com/nix-community/nixpkgs.lib/archive/0653d73de16326e148736b2305f00a3a2608bc30.tar.gz";
-      sha256 = "sha256-yml5DJHSunhlJ4S3e7/liUZ1Zjj8PFlSLnaqtFojxWg=";
-    }
-    + "/lib"
-  );
+  moduleSystem = import ../../../../lib/module-system.nix;
 
   # The generation of a configuration, which is a module: a set, a function or a
   # file.
   system =
     configuration:
     let
-      evaluated = nixpkgsLib.evalModules {
+      evaluated = moduleSystem.evalModules {
         modules = [
           ./nix/services.nix
           ./nix/openssh.nix
           ./nix/nova-nix.nix
-          { systemw.package = nixpkgsLib.mkDefault package; }
+          { systemw.package = moduleSystem.mkDefault package; }
           configuration
         ];
         specialArgs = { inherit pkgs; };

@@ -2,7 +2,8 @@
 
 A replacement for systemd on Windows: services are declared in Nix, with the module
 system and the option names of NixOS, and one command brings the PC to what the
-configuration says. It is written in Rust and built by
+configuration says. [docs/systemw-spec.md](../../../../docs/systemw-spec.md) says what
+is still to come. It is written in Rust and built by
 [nova-nix](https://github.com/Novavero-AI/nova-nix) in its sandbox.
 
 It does not replace Windows' own Service Control Manager (SCM) but builds on it. Every
@@ -15,8 +16,7 @@ policy, logs, generations and rollback.
 | `/etc/nixos/configuration.nix` | `C:\ProgramData\systemw\configuration.nix` |
 | `nixos-rebuild switch` | `systemw switch` |
 | `systemd.services.NAME` | `windows.services.NAME` |
-| `systemctl` | `systemctl` |
-| `journalctl` | `journalctl` |
+| `systemctl`, `journalctl` | the same, for the services of the configuration |
 
 ## Features
 
@@ -48,32 +48,18 @@ policy, logs, generations and rollback.
 
 ## What it consists of
 
-Lines of Rust without blank lines, comments and tests, counted on 2026-12-28. The
-programs share a library, so the last column, an estimate, counts the parts of it that
-each one uses.
+| Program | Its task |
+|---|---|
+| `systemw` | builds a configuration, switches to it, goes back |
+| `systemctl` | shows and controls services |
+| `journalctl` | reads logs |
+| `systemw-host` | runs one service's program |
+| `systemw-manager` | timers, and the order at boot |
+| `systemw-activate` | brings Windows to a generation |
 
-| Program | Its task | Own lines | With the library |
-|---|---|---:|---:|
-| `systemw-host` | runs one service's program | 186 | about 1300 |
-| `systemw-manager` | timers, and the order at boot | 149 | about 1400 |
-| `systemw-activate` | brings Windows to a generation | 236 | about 1600 |
-| `systemw` | builds, switches, goes back | 189 | about 1700 |
-| `systemctl` | shows and controls services | 127 | about 1300 |
-| `journalctl` | reads logs | 113 | about 850 |
-| the library | | 1663 | |
-| **together** | | **2663** | |
-
-There are about 210 lines of unit tests besides, and 220 lines of Nix.
-
-**Derivations:** three are systemw's own. One is a `mkDerivation` written here, the
-generation, which holds the manifest of all services. Two are made by nova-pkgs'
-`buildRustPackage`, each with one more for its vendored crates: `systemw`, with all six programs, and `mytest`, the test program
-of the examples. A configuration without `mytest` needs two.
-
-Below them is the whole toolchain of nova-pkgs, down to its bootstrap seed. The example
-below comes to 437 derivations, of which 166 are downloads and 271 are builds. Many of
-those are plain `derivation` calls and not `mkDerivation`. A build takes what is in the
-store already.
+They are one crate, built by nova-pkgs' `buildRustPackage`. A generation is one more
+derivation, which holds the manifest of all services. The module system is nixpkgs',
+from the files in [`lib`](../../../../lib) that `NOTICE` names.
 
 ## Install
 
@@ -84,11 +70,11 @@ store already.
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Novavero-AI/install-nova-nix/v1/install.ps1))) -Daemon
    ```
 
-2. Build systemw, in a new elevated PowerShell in this folder. The PATH of this
-   window needs it by hand:
+2. Build systemw, in a new elevated PowerShell at the root of nova-pkgs. The PATH of
+   this window needs it by hand:
 
    ```powershell
-   $b = "$(nova-nix build . -A package --store daemon --no-out-link)\bin"
+   $b = "$(nova-nix build . -A systemw --store daemon --no-out-link)\bin"
    $env:PATH = "$b;$env:PATH"
    ```
 
@@ -117,45 +103,41 @@ it, and gone after the next switch where the file does not.
 ```nix
 # Three services that depend on each other: database <- migrate <- web.
 let
-  nova = import C:/path/to/systemw { };
+  pkgs = import C:/path/to/nova-pkgs { };
   # Stands in for your own programs: answers "hello from mytest" on a port.
-  demo = port: [ "${nova.mytest}/bin/mytest.exe" "--port" (toString port) ];
+  demo = port: [ "${pkgs.systemw.mytest}/bin/mytest.exe" "--port" (toString port) ];
 in
-nova.system {
-  modules = [
-    {
-      windows.services = {
-        database = {
-          description = "Listens after three seconds";
-          argv = demo 9601;
-          environment.MYTEST_DELAY_MS = "3000";
-          ready.tcp = 9601; # it counts as started once this port is open
-        };
+pkgs.systemw.system {
+  windows.services = {
+    database = {
+      description = "Listens after three seconds";
+      argv = demo 9601;
+      environment.MYTEST_DELAY_MS = "3000";
+      ready.tcp = 9601; # it counts as started once this port is open
+    };
 
-        migrate = {
-          description = "Does its work once the database is ready, and ends";
-          type = "oneshot";
-          remainAfterExit = true; # so that web can require it
-          argv = demo 0;
-          environment.MYTEST_ONCE = "0"; # ends at once, with this exit code
-          requires = [ "database" ];
-        };
+    migrate = {
+      description = "Does its work once the database is ready, and ends";
+      type = "oneshot";
+      remainAfterExit = true; # so that web can require it
+      argv = demo 0;
+      environment.MYTEST_ONCE = "0"; # ends at once, with this exit code
+      requires = [ "database" ];
+    };
 
-        web = {
-          description = "Starts once migrate has succeeded";
-          argv = demo 9602;
-          ready.tcp = 9602;
-          requires = [ "database" "migrate" ];
-          restart = "always";
-        };
-      };
-    }
-  ];
+    web = {
+      description = "Starts once migrate has succeeded";
+      argv = demo 9602;
+      ready.tcp = 9602;
+      requires = [ "database" "migrate" ];
+      restart = "always";
+    };
+  };
 }
 ```
 
-This is [examples/configuration.nix](examples/configuration.nix), with the path of this
-folder in place of `../.`. `demo` stands in for programs of your own: `argv` takes the
+This is [examples/configuration.nix](examples/configuration.nix), with the path of
+nova-pkgs in place of the relative one. `demo` stands in for programs of your own: `argv` takes the
 full path of any `.exe`, such as `[ "C:/apps/web.exe" "--port" "8080" ]`.
 
 ```
@@ -200,29 +182,35 @@ A service that is taken out of the configuration is removed by the next switch.
 ## systemctl: look at services and control them
 
 ```
-systemctl list                      every service, its state and process
-systemctl status NAME               state, program, and the last 10 lines of its log
-systemctl start NAME                start it, and what it requires and wants
-systemctl stop NAME                 stop it, and what requires it
-systemctl restart NAME              both; what was stopped along starts again
-systemctl cat NAME                  its unit, as JSON
+systemctl                           every service, its state and process
+systemctl status NAME...            state, program, and the last 10 lines of its log
+systemctl start NAME...             start it, and what it requires and wants
+systemctl stop NAME...              stop it, and what requires it
+systemctl restart NAME...           both; what was stopped along starts again
+systemctl is-active NAME...         active, inactive, failed, activating, deactivating
+systemctl cat NAME...               its unit, as JSON
 systemctl list-timers               when timers elapse next, and did last
 systemctl list-dependencies NAME    what it waits for, as a tree
 ```
 
-NAME is the name in the configuration. Windows' own tools show it as `nix-NAME`.
-`start` and `stop` last until the next start of Windows.
+NAME is the name in the configuration, with or without `.service`. Windows' own tools
+show it as `nix-NAME`. `status` and `is-active` exit with 0 where all are active, 3
+where one is not, and 4 where there is no such service. `start` and `stop` last until
+the next start of Windows. Whether a service is there and starts with Windows is what
+the configuration says, so `enable` and `disable` only name the place to say it.
 
 ## journalctl: read logs
 
 ```
-journalctl                           the logs of every service, by time
-journalctl -u NAME                   of one; -u can be given more than once
-journalctl -u NAME -n 100            the last 100 lines
-journalctl -u NAME --since 1h        since then: 45s, 30m, 2h, 1d
-journalctl -u NAME -f                the last 10 lines, and new ones until Ctrl-C
-journalctl --manager                 the log of systemw-manager: boots, timers
-journalctl -u NAME --json            a JSON object per line
+journalctl                             the logs of every service, by time
+journalctl -u NAME                     of one; -u can be given more than once
+journalctl -u NAME -n 100              the last 100 lines
+journalctl -u NAME -r                  the newest line first
+journalctl -u NAME -S "1 hour ago"     since then: "2026-12-29 10:00", 10:00, today,
+                                       yesterday, -1h; -U is up to then
+journalctl -u NAME -f                  the last 10 lines, and new ones until Ctrl-C
+journalctl -u systemw-manager          the log of the manager: boots, timers
+journalctl -u NAME -o json             a JSON object per line; -o cat is the text alone
 ```
 
 A line of the program's error output is marked `!`, and one of systemw's own, such
@@ -261,5 +249,5 @@ account of nova-nix's service can write the store. Everything else is in
 
 ## Tests
 
-`nova-nix build . -A package --store daemon` runs the unit tests. `tests/live/run.ps1`
+`nova-nix build . -A systemw --store daemon` runs the unit tests. `tests/live/run.ps1`
 and `tests/live/update.ps1` register services on the PC and remove them again.
