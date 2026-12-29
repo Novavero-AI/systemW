@@ -2,7 +2,7 @@
 use systemw::child::command_line;
 use systemw::scm::{self, Registration, Scm};
 use systemw::unit::Manifest;
-use systemw::{novanix, paths, tools, Result};
+use systemw::{edit, elevate, novanix, paths, tools, win, Result};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -10,13 +10,15 @@ use std::time::Duration;
 use windows_sys::Win32::System::Services::{SERVICE_QUERY_STATUS, SERVICE_STOPPED};
 
 const USAGE: &str = r"usage:
-  systemw switch [PATH] [--dry-run] build the configuration in PATH and switch to it;
-                                        C:\ProgramData\systemw\configuration.nix
-                                        where there is no PATH
-  systemw rollback [NUMBER]         switch to the generation before, or to NUMBER
-  systemw history                   list the generations
-  systemw uninstall                 remove every service of systemw's, and keep
-                                        the generations, logs and state";
+  systemw switch [--dry-run]              bring the PC to C:\ProgramData\nova-nix\configuration.nix
+  systemw switch PATH [--dry-run]         bring it to another file, in a window that runs
+                                          as administrator
+  systemw rollback [--to N] [--dry-run]   go to the generation before, or to generation N
+  systemw history                         list the generations
+  systemw edit [NAME.nix]                 edit the configuration, or a file beside it
+  systemw remove [--dry-run]              remove every service of systemw's, and keep the
+                                          generations, logs and state
+Windows asks for the rights of an administrator where they are needed.";
 const ACTIVATE: &str = "systemw-activate";
 const PROGRAMS: [&str; 6] =
     ["systemw-host.exe", "systemw-manager.exe", "systemw-activate.exe", "systemw.exe", "systemctl.exe", "journalctl.exe"];
@@ -24,7 +26,7 @@ const PROGRAMS: [&str; 6] =
 /// Builds through the daemon, which sandboxes the build, and never by opening
 /// the store directly, which nova-nix would do for an administrator.
 fn build(path: &str, link: Option<&Path>) -> Result<PathBuf> {
-    let mut command = Command::new(paths::NOVA_NIX);
+    let mut command = paths::nova_nix();
     command.args(["build", path, "--store", "daemon"]).stderr(Stdio::inherit());
     match link {
         Some(link) => command.arg("-o").arg(link),
@@ -109,57 +111,113 @@ fn activate(place: &Path, argument: &str) -> Result<()> {
     }
 }
 
-fn switch(path: &str, dry_run: bool) -> Result<()> {
+/// Shows what a switch to a manifest would change, which takes no rights.
+fn show_changes(manifest: &Path, activate: &Path) -> Result<()> {
+    let status = Command::new(activate.join("systemw-activate.exe")).arg("--dry-run").arg(manifest).status();
+    if status.map_err(|e| format!("running systemw-activate: {e}"))?.success() { Ok(()) } else { Err("the switch would be refused".into()) }
+}
+
+/// Says what a switch to a generation that was built would change.
+fn look(built: &Path) -> Result<()> {
+    let manifest = Manifest::read(&built.join("manifest.json"))?;
+    show_changes(&built.join("manifest.json"), &Path::new(&manifest.package).join("bin"))?;
+    if let Some((have, wanted)) = manifest.nix.as_ref().map(novanix::outdated).transpose()?.flatten().zip(manifest.nix.as_ref()) {
+        println!("  update  nova-nix {have} to {}", wanted.version);
+    }
+    Ok(())
+}
+
+fn link(number: u32) -> PathBuf {
+    paths::generations().join(number.to_string())
+}
+
+/// Whether what was built is the generation in force.
+fn in_force(built: &Path) -> Option<u32> {
+    paths::read_current().filter(|n| std::fs::read_link(link(*n)).is_ok_and(|to| to.file_name() == built.file_name()))
+}
+
+/// Switches to what `path` builds, with rights. `shown` names what the run without
+/// rights built and showed: another result was never agreed to.
+fn switch(path: &str, shown: Option<&str>) -> Result<()> {
     paths::make_all().map_err(|e| format!("{e} (run this as administrator)"))?;
     let built = build(path, None)?;
+    if shown.is_some_and(|name| built.file_name().is_none_or(|n| n != name)) {
+        return Err("the configuration now builds something else than what was shown; nothing has changed, so look again".into());
+    }
     let manifest = Manifest::read(&built.join("manifest.json"))?;
     // Before anything changes, since this may refuse.
     let outdated = manifest.nix.as_ref().map(novanix::outdated).transpose()?.flatten();
     let place = stage(&manifest.package)?;
-    let link = |n: u32| paths::generations().join(n.to_string());
-    let name = built.file_name();
     // Another switch to what is in force makes no generation. One to what an
     // older generation holds does, as Nix has it, so that a rollback goes to
     // what was in force before.
-    let known = paths::read_current().filter(|n| std::fs::read_link(link(*n)).is_ok_and(|to| to.file_name() == name));
+    let known = in_force(&built);
     let number = known.unwrap_or_else(|| generations().last().map_or(1, |n| n + 1));
     if known.is_none() {
         let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?;
         paths::write_whole(&paths::manifest(number), &text)?;
         build(path, Some(&link(number)))?;
     }
-    println!("generation {number}{}", if dry_run { ", as a dry run:" } else { ":" });
-    let done = if dry_run {
-        let status = Command::new(place.join("systemw-activate.exe")).args(["--dry-run", &number.to_string()]).status();
-        if status.map_err(|e| format!("running systemw-activate: {e}"))?.success() { Ok(()) } else { Err("the dry run failed".into()) }
-    } else {
-        activate(&place, &number.to_string())
-    };
-    if (dry_run || done.is_err()) && known.is_none() {
-        // A directory symlink: this removes the link alone.
-        let _ = std::fs::remove_dir(link(number));
-        let _ = std::fs::remove_file(paths::manifest(number));
-    }
-    if !dry_run && done.is_ok() {
-        tools::provide(&place).map_err(|e| format!("the services are switched, but {e}"))?;
-    }
-    if let (Some(have), Some(wanted)) = (outdated, &manifest.nix) {
-        if dry_run {
-            println!("  update  nova-nix {have} to {}", wanted.version);
-        } else if done.is_ok() {
-            println!("updating nova-nix {have} to {}; builds wait meanwhile, and it can take many minutes", wanted.version);
-            novanix::update(wanted).map_err(|e| format!("the services are switched, but {e}"))?;
+    println!("generation {number}:");
+    if let Err(why) = activate(&place, &number.to_string()) {
+        if known.is_none() {
+            // A directory symlink: this removes the link alone.
+            let _ = std::fs::remove_dir(link(number));
+            let _ = std::fs::remove_file(paths::manifest(number));
         }
+        return Err(why);
     }
-    done
+    tools::provide(&place).map_err(|e| format!("the services are switched, but {e}"))?;
+    if let (Some(have), Some(wanted)) = (outdated, &manifest.nix) {
+        println!("updating nova-nix {have} to {}; builds wait meanwhile, and it can take many minutes", wanted.version);
+        novanix::update(wanted).map_err(|e| format!("the services are switched, but {e}"))?;
+    }
+    Ok(())
+}
+
+/// The PC's own configuration, where only administrators can have written it.
+fn own_configuration() -> Result<String> {
+    let file = paths::configuration();
+    if !file.exists() {
+        return Err(format!("there is no {}; `systemw edit` begins one", file.display()));
+    }
+    paths::check_configuration()?;
+    Ok(file.display().to_string())
+}
+
+/// Runs this command with rights, whose words say what went wrong.
+fn with_rights(arguments: &[&str]) -> Result<()> {
+    match elevate::ask(arguments)? {
+        0 => Ok(()),
+        status => std::process::exit(status as i32),
+    }
 }
 
 fn switch_to_own(dry_run: bool) -> Result<()> {
-    let file = paths::configuration();
-    if !file.exists() {
-        return Err(format!("there is no {}; write it, or give the path of another", file.display()));
+    let file = own_configuration()?;
+    if elevate::held() && !dry_run {
+        return switch(&file, None);
     }
-    switch(&file.display().to_string(), dry_run)
+    let built = build(&file, None)?;
+    println!("{}:", if dry_run { "a switch would do this" } else { "this is to change" });
+    look(&built)?;
+    if dry_run {
+        return Ok(());
+    }
+    let name = built.file_name().and_then(|n| n.to_str()).ok_or("nova-nix printed no store path")?;
+    with_rights(&["switch", "--shown", name])
+}
+
+fn switch_to(path: &str, dry_run: bool) -> Result<()> {
+    if dry_run {
+        let built = build(path, None)?;
+        println!("a switch would do this:");
+        return look(&built);
+    }
+    if !elevate::held() {
+        return Err(format!("a switch to another file than {} takes a window that runs as administrator", paths::configuration().display()));
+    }
+    switch(path, None)
 }
 
 /// The version in force, whose systemw-activate goes back or removes things.
@@ -168,19 +226,50 @@ fn version_now() -> Result<PathBuf> {
     paths::version(&Manifest::read(&paths::manifest(now))?.package)
 }
 
-fn rollback(to: Option<&str>) -> Result<()> {
+fn rollback(to: Option<&str>, dry_run: bool) -> Result<()> {
     let now = paths::read_current().ok_or("no generation is in force")?;
     let all = generations();
     let to = match to {
         Some(number) => number.parse().ok().filter(|n| all.contains(n)).ok_or(format!("there is no generation {number}"))?,
         None => all.into_iter().rev().find(|n| *n < now).ok_or(format!("there is no generation before {now}"))?,
     };
+    let number = to.to_string();
+    if dry_run || !elevate::held() {
+        println!("generation {to}, {}:", if dry_run { "which a rollback would do this for" } else { "for which this is to change" });
+        show_changes(&paths::manifest(to), &version_now()?)?;
+        return if dry_run { Ok(()) } else { with_rights(&["rollback", "--to", &number]) };
+    }
     println!("generation {to}:");
-    activate(&version_now()?, &to.to_string())?;
+    activate(&version_now()?, &number)?;
     tools::provide(&version_now()?)
 }
 
-fn uninstall() -> Result<()> {
+fn history() {
+    let now = paths::read_current();
+    for n in generations() {
+        let made = std::fs::metadata(paths::manifest(n)).and_then(|m| m.modified()).ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or("-".into(), |d| {
+                let t = win::local_time(d.as_millis() as u64);
+                format!("{}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute)
+            });
+        println!("{n:>4}  {made}{}", if Some(n) == now { "  current" } else { "" });
+    }
+}
+
+fn remove(dry_run: bool) -> Result<()> {
+    if dry_run {
+        let now = paths::read_current().ok_or("no generation is in force")?;
+        println!("this would be removed:");
+        for name in Manifest::read(&paths::manifest(now))?.services.keys() {
+            println!("  remove  {name}");
+        }
+        return Ok(());
+    }
+    if !elevate::held() {
+        version_now()?;
+        return with_rights(&["remove"]);
+    }
     activate(&version_now()?, "--uninstall")?;
     tools::remove()?;
     Scm::open(true)?.delete(ACTIVATE)
@@ -188,22 +277,25 @@ fn uninstall() -> Result<()> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let asked = args.first() == Some(&elevate::WITH_RIGHTS);
+    if asked {
+        args.remove(0);
+        elevate::begin();
+    }
+    let dry_run = args.contains(&"--dry-run");
+    args.retain(|a| *a != "--dry-run");
     let result = match args.as_slice() {
-        ["switch"] => switch_to_own(false),
-        ["switch", "--dry-run"] => switch_to_own(true),
-        ["switch", path] => switch(path, false),
-        ["switch", path, "--dry-run"] | ["switch", "--dry-run", path] => switch(path, true),
-        ["rollback"] => rollback(None),
-        ["rollback", number] => rollback(Some(number)),
-        ["uninstall"] => uninstall(),
-        ["history"] => {
-            let now = paths::read_current();
-            for n in generations() {
-                println!("{n}{}", if Some(n) == now { "  current" } else { "" });
-            }
-            Ok(())
-        }
+        ["switch"] => switch_to_own(dry_run),
+        ["switch", "--shown", name] if asked => own_configuration().and_then(|file| switch(&file, Some(name))),
+        ["install", name, from, hash] if asked => edit::install(name, from, hash),
+        ["switch", path] if !asked && !path.starts_with('-') => switch_to(path, dry_run),
+        ["rollback"] => rollback(None, dry_run),
+        ["rollback", "--to", number] => rollback(Some(number), dry_run),
+        ["remove"] => remove(dry_run),
+        ["history"] if !dry_run => Ok(history()),
+        ["edit"] if !dry_run => edit::edit(None),
+        ["edit", name] if !dry_run => edit::edit(Some(name)),
         _ => Err(USAGE.into()),
     };
     if let Err(why) = result {

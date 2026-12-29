@@ -2,7 +2,8 @@
 //! `systemw-activate`, from the folder of the version it brings, so that it goes on
 //! while the manager is replaced and when the terminal is closed.
 //!
-//!   systemw-activate --dry-run NUMBER   run by hand: says what would change
+//!   systemw-activate --dry-run FILE   run by hand: says what a switch to the
+//!                                     manifest in FILE would change
 //!   arguments of the service: NUMBER, --uninstall, or none to undo a switch that
 //!   was cut off, which is also how Windows starts it again where it crashed
 use systemw::child::{command_line, quote};
@@ -251,9 +252,8 @@ fn as_service(arguments: &[String]) -> u32 {
     result.map_or_else(|why| { say(&format!("error: {why}")); 1 }, |_| 0)
 }
 
-fn dry_run(number: &str) -> Result<()> {
-    let generation = number.parse().map_err(|_| "not a generation")?;
-    let plan = work_out(&Scm::open(false)?, &Manifest::read(&paths::manifest(generation))?)?;
+fn dry_run(manifest: &str) -> Result<()> {
+    let plan = work_out(&Scm::open(false)?, &Manifest::read(Path::new(manifest))?)?;
     describe(&plan).iter().for_each(|l| println!("{l}"));
     Ok(())
 }
@@ -261,7 +261,7 @@ fn dry_run(number: &str) -> Result<()> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.as_slice() {
-        [flag, number] if flag == "--dry-run" => dry_run(number),
+        [flag, manifest] if flag == "--dry-run" => dry_run(manifest),
         _ => svc::run(false, |arguments, _| as_service(&arguments)),
     };
     if let Err(why) = result {

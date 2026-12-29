@@ -13,7 +13,7 @@ policy, logs, generations and rollback.
 
 | On NixOS | Here |
 |---|---|
-| `/etc/nixos/configuration.nix` | `C:\ProgramData\systemw\configuration.nix` |
+| `/etc/nixos/configuration.nix` | `C:\ProgramData\nova-nix\configuration.nix` |
 | `nixos-rebuild switch` | `systemw switch` |
 | `systemd.services.NAME` | `windows.services.NAME` |
 | `systemctl`, `journalctl` | the same, for the services of the configuration |
@@ -70,13 +70,15 @@ from the files in [`lib`](../../../../lib) that `NOTICE` names.
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Novavero-AI/install-nova-nix/v1/install.ps1))) -Daemon
    ```
 
-2. Build systemw, in a new elevated PowerShell at the root of nova-pkgs. The PATH of
-   this window needs it by hand:
+2. Build systemw, in a new PowerShell at the root of nova-pkgs. The PATH of this
+   window needs it by hand:
 
    ```powershell
    $b = "$(nova-nix build . -A systemw --store daemon --no-out-link)\bin"
    $env:PATH = "$b;$env:PATH"
    ```
+
+3. `systemw edit` begins a configuration, and `systemw switch` brings the PC to it.
 
 The first `switch` puts `systemw`, `systemctl` and `journalctl` on the PATH of every new
 terminal, and sets up the services `systemw-manager` and `systemw-activate`. The tools are
@@ -84,8 +86,11 @@ those of the generation in force, through the link `C:\Program Files\systemw\bin
 
 ## Configure
 
-One file says which services the PC has: `C:\ProgramData\systemw\configuration.nix`,
-which only administrators can change. `systemw switch` does this with it:
+One file says which services the PC has: `C:\ProgramData\nova-nix\configuration.nix`,
+which only administrators can change. `systemw edit` opens it in `VISUAL`, `EDITOR` or
+Notepad, without rights, and saves it with them once it evaluates. `systemw edit web.nix`
+does so with a file beside it, for `imports = [ ./web.nix ];`. Nothing secret belongs in
+these files, since every user can read them. `systemw switch` does this with the file:
 
 1. nova-nix evaluates it, checks the options, and builds the programs and a *generation*,
    which is a list of all services.
@@ -162,20 +167,26 @@ services where one requires the other, and not yet with this example.
 ### More options
 
 `nix/services.nix` has every option of a service, and `tests/mytest.nix` shows how to
-write a module with a `services.NAME.enable` of its own. Whoever can change the file,
-or this folder, decides what an administrator's next switch runs.
+write a module with a `services.NAME.enable` of its own. A switch
+refuses files of the configuration's folder that others than administrators can change.
+What they import from elsewhere, such as this checkout of nova-pkgs, is not checked:
+whoever can change that decides what the next switch runs.
 
 ## systemw: switch
 
 ```
-systemw switch --dry-run                     say what would change
-systemw switch                               change it
-systemw switch PATH                          use another file than the one above
-systemw rollback [NUMBER]                    go to the generation before, or to NUMBER
-systemw history                              list the generations
-systemw uninstall                            remove all services and the tools from the
-                                                 PATH; logs, state and generations stay
+systemw edit [NAME.nix]            edit the configuration, or a file beside it
+systemw switch [--dry-run]         bring the PC to it, or say what that would change
+systemw switch PATH                use another file, in a window that runs as administrator
+systemw rollback [--to N]          go to the generation before, or to generation N
+systemw history                    list the generations
+systemw remove                     remove all services and the tools from the PATH;
+                                   logs, state and generations stay
 ```
+
+Windows asks for the rights of an administrator where they are needed. Before that,
+`switch` builds and shows what would change. The run with rights reads the file and
+builds it again, and stops where the result is not the one that was shown.
 
 A service that is taken out of the configuration is removed by the next switch.
 
@@ -242,12 +253,13 @@ account of nova-nix's service can write the store. Everything else is in
 - `ready` is the way to have a program that fails just after its start undo a switch.
 - `nova.nix` updates nova-nix with its installer, as the administrator who runs the
   switch. An update has not been tested against a newer release yet.
-- Not tested yet: the order that `after` gives at boot, and how services stop when
+- Not tested yet: Windows' prompt, the order that `after` gives at boot, and how services stop when
   Windows shuts down.
 - nova-nix's service starts about two minutes after Windows. A switch before that may fail.
 - There is no socket activation, reload or resource limit, and no service of a user's.
 
 ## Tests
 
-`nova-nix build . -A systemw --store daemon` runs the unit tests. `tests/live/run.ps1`
-and `tests/live/update.ps1` register services on the PC and remove them again.
+`nova-nix build . -A systemw --store daemon` runs the unit tests. `run.ps1`,
+`update.ps1` and `global.ps1` in `tests/live` register services on the PC and remove
+them again.

@@ -37,7 +37,7 @@ while ((Get-Date) -lt $end -and (Test-Path C:\ProgramData\systemw\journal.json))
 Start-Sleep 1
 Test-That 'Windows starts it again, and it goes back' (-not (Test-Path C:\ProgramData\systemw\journal.json) -and -not (Get-Service nix-db, nix-web, nix-cache, nix-bound, nix-job, nix-setup -ErrorAction SilentlyContinue) -and (Get-Service nix-mytest).Status -eq 'Running')
 if (-not $job.HasExited) { $job.WaitForExit(20000) | Out-Null }
-$null = & "$Bin\systemw.exe" uninstall 2>&1
-Test-That 'uninstall removes everything' ($LASTEXITCODE -eq 0 -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue))
+$null = & "$Bin\systemw.exe" remove 2>&1
+Test-That 'remove removes everything' ($LASTEXITCODE -eq 0 -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue))
 Test-That 'and leaves the PATH as it was' ((Get-StoredPath) -ceq ($pathBefore.Split(';') -ne 'C:\Program Files\systemw\bin' -join ';') -and -not (Get-Tools))
 if ($script:bad) { "$script:bad failed"; exit 1 } else { 'all passed' }

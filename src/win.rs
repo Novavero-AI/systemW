@@ -5,10 +5,12 @@ use std::ptr::{null, null_mut};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, LocalFree, HANDLE};
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
+    ConvertStringSidToSidW, GetNamedSecurityInfoW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT,
 };
+use windows_sys::Win32::Security::Cryptography::{BCryptHash, BCRYPT_SHA256_ALG_HANDLE};
 use windows_sys::Win32::Security::{
-    LookupAccountNameW, OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES,
+    GetAce, LookupAccountNameW, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION, INHERIT_ONLY_ACE,
+    OWNER_SECURITY_INFORMATION, PSID, SECURITY_ATTRIBUTES,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, GetFileAttributesW, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
@@ -144,6 +146,76 @@ pub fn protected_dir(path: &Path, sddl: &str) -> Result<()> {
     Ok(())
 }
 
+const TRUSTED_INSTALLER: &str = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
+/// The rights that let somebody change a file or a folder, or what is in it: to
+/// write, to append, to delete or to change its list or its owner.
+const CHANGES: u32 = 0x5000_0000 | 0x000D_0000 | 0x0000_0156;
+
+/// Refuses a file or folder that somebody can change who is no administrator.
+pub fn only_administrators_change(path: &Path) -> Result<()> {
+    let shown = path.display().to_string();
+    let trusted = |sid: &str| [SYSTEM, ADMINISTRATORS, TRUSTED_INSTALLER].contains(&sid);
+    let owner = owner_of(&shown)?;
+    if !trusted(&owner) {
+        return Err(format!("{shown} is owned by {owner}, who can change it, and not by the administrators"));
+    }
+    let name = wide(&shown);
+    let (mut list, mut descriptor): (*mut ACL, _) = (null_mut(), null_mut());
+    unsafe {
+        let code = GetNamedSecurityInfoW(name.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+            null_mut(), null_mut(), &mut list, null_mut(), &mut descriptor);
+        if code != 0 {
+            return Err(describe(&format!("reading the access list of {shown}"), code));
+        }
+        let mut found = if list.is_null() { Err(format!("{shown} has no access list, so anybody can change it")) } else { Ok(()) };
+        for n in 0..if list.is_null() { 0 } else { (*list).AceCount as u32 } {
+            let mut entry = null_mut();
+            if GetAce(list, n, &mut entry) == 0 {
+                found = Err(failed(&format!("reading the access list of {shown}")));
+                break;
+            }
+            let header = &*(entry as *const ACE_HEADER);
+            // 0 allows, and 1 denies. Another kind is not one that a folder has.
+            if header.AceFlags as u32 & INHERIT_ONLY_ACE != 0 || header.AceType == 1 {
+                continue;
+            }
+            let allowed = &*(entry as *const ACCESS_ALLOWED_ACE);
+            let who = if header.AceType == 0 { sid_text(&allowed.SidStart as *const u32 as PSID)? } else { "an entry of an unknown kind".into() };
+            if !trusted(&who) && allowed.Mask & CHANGES != 0 {
+                found = Err(format!("{who} can change {shown}, and only administrators may"));
+                break;
+            }
+        }
+        LocalFree(descriptor);
+        found
+    }
+}
+
+/// Makes the administrators the owner, who could otherwise be the one user who
+/// made the file, and who could then change its list without rights.
+pub fn owned_by_administrators(path: &Path) -> Result<()> {
+    let shown = path.display().to_string();
+    unsafe {
+        let mut sid = null_mut();
+        if ConvertStringSidToSidW(wide(ADMINISTRATORS).as_ptr(), &mut sid) == 0 {
+            return Err(failed("ConvertStringSidToSid"));
+        }
+        let code = SetNamedSecurityInfoW(wide(&shown).as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, sid, null_mut(), null(), null());
+        LocalFree(sid as _);
+        if code == 0 { Ok(()) } else { Err(describe(&format!("giving {shown} to the administrators"), code)) }
+    }
+}
+
+/// The SHA-256 of some bytes, in hexadecimal.
+pub fn sha256(bytes: &[u8]) -> Result<String> {
+    let mut hash = [0u8; 32];
+    let code = unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, null(), 0, bytes.as_ptr(), bytes.len() as u32, hash.as_mut_ptr(), 32) };
+    if code != 0 {
+        return Err(format!("BCryptHash: {code:#x}"));
+    }
+    Ok(hash.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 use crate::calendar::Civil;
 use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows_sys::Win32::System::Registry::{
@@ -203,4 +275,21 @@ pub fn first_since_boot() -> bool {
         RegCloseKey(key);
     }
     how == REG_CREATED_NEW_KEY
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hashes_are_sha256() {
+        assert_eq!(sha256(b"abc").unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn tells_who_can_change_a_file() {
+        only_administrators_change(Path::new(r"C:\Windows\System32\cmd.exe")).unwrap();
+        // Any user can make files there.
+        assert!(only_administrators_change(Path::new(r"C:\ProgramData")).is_err());
+    }
 }

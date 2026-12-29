@@ -13,7 +13,6 @@ function Get-Program($name) { $h = (Get-CimInstance Win32_Service -Filter "Name=
 
 Test-That 'a service is enabled' ((Switch-To on) -and (Get-Reply 9321))
 if ($script:bad) { $script:said; 'nothing else can be tested'; exit 1 }
-if ($script:bad) { $script:said; 'nothing else can be tested'; exit 1 }
 $program = Get-Program mytest
 Test-That 'the same configuration changes nothing' ((Switch-To on) -and (Get-Program mytest) -eq $program)
 foreach ($name in 'missing', 'crash', 'neverready') {
@@ -62,6 +61,6 @@ Test-That 'timers go on with the manager' (Wait-Until 13 { (& $runs) -gt $had })
 
 $null = & "$Bin\systemw.exe" rollback 2>&1
 Test-That 'rollback goes to the generation before' ($LASTEXITCODE -eq 0 -and (Get-Reply 9321) -and -not (Get-State web))
-$null = & "$Bin\systemw.exe" uninstall 2>&1
-Test-That 'uninstall removes everything' ($LASTEXITCODE -eq 0 -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue) -and -not (Get-Process mytest, systemw-host -ErrorAction SilentlyContinue))
+$null = & "$Bin\systemw.exe" remove 2>&1
+Test-That 'remove removes everything' ($LASTEXITCODE -eq 0 -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue) -and -not (Get-Process mytest, systemw-host -ErrorAction SilentlyContinue))
 if ($script:bad) { "$script:bad failed"; exit 1 } else { 'all passed' }

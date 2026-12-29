@@ -1,5 +1,5 @@
 # The test of a restart: switch to all.nix, restart Windows, wait two minutes, and
-# run this as administrator. It leaves the services, which `systemw uninstall`
+# run this as administrator. It leaves the services, which `systemw remove`
 # removes.
 param([string]$Bin = (Split-Path (Get-CimInstance Win32_Service -Filter "Name='systemw-manager'").PathName.Trim('"')))
 $script:bad = 0

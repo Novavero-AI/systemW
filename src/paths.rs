@@ -25,9 +25,37 @@ pub fn versions() -> PathBuf {
 pub fn tools() -> PathBuf {
     programs().join("bin")
 }
+/// The folder of the PC's configuration, as /etc/nixos is on NixOS.
+pub fn configuration_dir() -> PathBuf {
+    PathBuf::from(r"C:\ProgramData\nova-nix")
+}
 /// What `systemw switch` builds where it is given no path.
 pub fn configuration() -> PathBuf {
-    data().join("configuration.nix")
+    configuration_dir().join("configuration.nix")
+}
+/// Makes the folder of the configuration, which any user could make otherwise.
+pub fn make_configuration_dir() -> Result<()> {
+    win::protected_dir(&configuration_dir(), SHARED)?;
+    win::only_administrators_change(&configuration_dir())
+}
+/// Refuses a configuration that somebody can change who is no administrator, since
+/// it says what runs as SYSTEM.
+pub fn check_configuration() -> Result<()> {
+    let folder = configuration_dir();
+    let files = crate::edit::files_in(&folder)?;
+    [folder].iter().chain(&files).try_for_each(|f| win::only_administrators_change(f))
+        .map_err(|why| format!("{why}; `systemw edit` saves files as they have to be"))
+}
+/// nova-nix, without the variables that would have it read what is not in the
+/// configuration, such as NIX_PATH.
+pub fn nova_nix() -> std::process::Command {
+    let mut command = std::process::Command::new(NOVA_NIX);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().to_uppercase().starts_with("NIX_") {
+            command.env_remove(name);
+        }
+    }
+    command
 }
 pub fn units() -> PathBuf {
     data().join("units")
@@ -90,6 +118,7 @@ pub fn state(name: &str) -> PathBuf {
 }
 
 pub fn make_all() -> Result<()> {
+    make_configuration_dir()?;
     win::protected_dir(&data(), SHARED)?;
     for name in ["units", "generations", "manifests", "log", "state", r"log\_manager"] {
         win::protected_dir(&data().join(name), SHARED)?;

@@ -3,6 +3,8 @@
 //! SCM to what a generation says.
 pub mod calendar;
 pub mod child;
+pub mod edit;
+pub mod elevate;
 pub mod logfile;
 pub mod novanix;
 pub mod paths;
