@@ -3,6 +3,8 @@ name = "systemw"
 version = "0.1.0"
 edition = "2021"
 description = "Declarative Windows services from Nix, run by the Service Control Manager"
+license = "Apache-2.0"
+repository = "https://github.com/Novavero-AI/systemW"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
