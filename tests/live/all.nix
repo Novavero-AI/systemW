@@ -1,9 +1,6 @@
 # Every kind of service and dependency at once. `db` listens only after 3 s.
-let
-  pkgs = import ../../../../../../. { };
-  at = port: [ "${pkgs.systemw.mytest}/bin/mytest.exe" "--port" (toString port) ];
-in
-pkgs.systemw.system {
+{ systemw, at, ... }:
+systemw.system {
   imports = [
     {
       windows.services = {

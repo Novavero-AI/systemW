@@ -1,11 +1,9 @@
 # Tests systemw against this PC's Service Control Manager: registers test
 # services, and removes them all at the end. Run it as administrator, with no
 # services of systemw's that you need.
-#   tests\live\run.ps1 [-Bin DIR]   DIR holds systemw.exe
-param([string]$Bin = "$(& 'C:\Program Files\nova-nix\bin\nova-nix.exe' build "$PSScriptRoot\..\..\..\..\..\.." -A systemw --store daemon --no-out-link)\bin")
-$script:bad = 0
-function Test-That($what, $ok) { if ($ok) { "ok      $what" } else { "FAILED  $what"; $script:said; $script:bad++ } }
-function Switch-To($name) { $script:said = & "$Bin\systemw.exe" switch "$PSScriptRoot\$name.nix" 2>&1 | ForEach-Object { "$_" }; $LASTEXITCODE -eq 0 }
+#   tests\live\run.ps1 -NovaPkgs DIR [-Bin DIR]   see common.ps1
+param([Parameter(Mandatory)][string]$NovaPkgs, [string]$Bin)
+. "$PSScriptRoot\common.ps1"
 function Get-Reply($port) { try { $c = [Net.Sockets.TcpClient]::new('127.0.0.1', $port); $r = [IO.StreamReader]::new($c.GetStream()).ReadLine(); $c.Dispose(); $r -eq 'hello from mytest' } catch { $false } }
 function Get-State($name) { "$((Get-Service "nix-$name" -ErrorAction SilentlyContinue).Status)" }
 function Wait-Until($seconds, $check) { $end = (Get-Date).AddSeconds($seconds); while ((Get-Date) -lt $end) { if (& $check) { return $true }; Start-Sleep -Milliseconds 200 }; $false }
@@ -63,4 +61,4 @@ $null = & "$Bin\systemw.exe" rollback 2>&1
 Test-That 'rollback goes to the generation before' ($LASTEXITCODE -eq 0 -and (Get-Reply 9321) -and -not (Get-State web))
 $null = & "$Bin\systemw.exe" remove 2>&1
 Test-That 'remove removes everything' ($LASTEXITCODE -eq 0 -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue) -and -not (Get-Process mytest, systemw-host -ErrorAction SilentlyContinue))
-if ($script:bad) { "$script:bad failed"; exit 1 } else { 'all passed' }
+Complete-Test

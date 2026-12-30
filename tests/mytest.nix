@@ -6,7 +6,7 @@ in
 {
   options.services.mytest = {
     enable = lib.mkEnableOption "the test service";
-    package = lib.mkOption { type = lib.types.package; default = pkgs.systemw.mytest; };
+    package = lib.mkOption { type = lib.types.package; default = import ./mytest { inherit pkgs; }; };
     port = lib.mkOption { type = lib.types.port; default = 9000; };
   };
   config = lib.mkIf cfg.enable {

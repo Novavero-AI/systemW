@@ -1,8 +1,10 @@
 # Three services that depend on each other: database <- migrate <- web.
+# The paths are those of your checkouts of nova-pkgs and of this repository.
 let
-  pkgs = import ../../../../../. { };
+  pkgs = import C:/path/to/nova-pkgs { };
   # Stands in for your own programs: answers "hello from mytest" on a port.
-  demo = port: [ "${pkgs.systemw.mytest}/bin/mytest.exe" "--port" (toString port) ];
+  mytest = import ../tests/mytest { inherit pkgs; };
+  demo = port: [ "${mytest}/bin/mytest.exe" "--port" (toString port) ];
 in
 pkgs.systemw.system {
   windows.services = {

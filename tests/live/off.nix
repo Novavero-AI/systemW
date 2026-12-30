@@ -1,1 +1,1 @@
-(import ../../../../../../. { }).systemw.system { }
+{ systemw, ... }: systemw.system { }
