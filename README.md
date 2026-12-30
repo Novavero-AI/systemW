@@ -2,9 +2,13 @@
 
 A replacement for systemd on Windows: services are declared in Nix, with the module
 system and the option names of NixOS, and one command brings the PC to what the
-configuration says. [docs/systemw-spec.md](../../../../docs/systemw-spec.md) says what
-is still to come. It is written in Rust and built by
+configuration says. [docs/spec.md](docs/spec.md) says what is still to
+come. It is written in Rust and built by
 [nova-nix](https://github.com/Novavero-AI/nova-nix) in its sandbox.
+
+This repository has the programs. The package that builds them, and the options a
+configuration sets, are in nova-pkgs, in `pkgs/by-name/sy/systemw`. For now that is the
+branch [`systemw` of nixcloud/nova-pkgs](https://github.com/nixcloud/nova-pkgs/tree/systemw).
 
 It does not replace Windows' own Service Control Manager (SCM) but builds on it. Every
 service is an ordinary Windows service with an account of its own, which `services.msc`
@@ -59,7 +63,7 @@ policy, logs, generations and rollback.
 
 They are one crate, built by nova-pkgs' `buildRustPackage`. A generation is one more
 derivation, which holds the manifest of all services. The module system is nixpkgs',
-from the files in [`lib`](../../../../lib) that `NOTICE` names.
+which nova-pkgs has in its `lib`.
 
 ## Install
 
@@ -70,10 +74,12 @@ from the files in [`lib`](../../../../lib) that `NOTICE` names.
    & ([scriptblock]::Create((irm https://raw.githubusercontent.com/Novavero-AI/install-nova-nix/v1/install.ps1))) -Daemon
    ```
 
-2. Build systemw, in a new PowerShell at the root of nova-pkgs. The PATH of this
-   window needs it by hand:
+2. Fetch nova-pkgs and build systemw, in a new PowerShell. The PATH of this window
+   needs it by hand:
 
    ```powershell
+   git clone -b systemw https://github.com/nixcloud/nova-pkgs.git
+   cd nova-pkgs
    $b = "$(nova-nix build . -A systemw --store daemon --no-out-link)\bin"
    $env:PATH = "$b;$env:PATH"
    ```
@@ -110,7 +116,8 @@ it, and gone after the next switch where the file does not.
 let
   pkgs = import C:/path/to/nova-pkgs { };
   # Stands in for your own programs: answers "hello from mytest" on a port.
-  demo = port: [ "${pkgs.systemw.mytest}/bin/mytest.exe" "--port" (toString port) ];
+  mytest = import C:/path/to/systemW/tests/mytest { inherit pkgs; };
+  demo = port: [ "${mytest}/bin/mytest.exe" "--port" (toString port) ];
 in
 pkgs.systemw.system {
   windows.services = {
@@ -141,8 +148,8 @@ pkgs.systemw.system {
 }
 ```
 
-This is [examples/configuration.nix](examples/configuration.nix), with the path of
-nova-pkgs in place of the relative one. `demo` stands in for programs of your own: `argv` takes the
+This is [examples/configuration.nix](examples/configuration.nix). The paths are those of
+your checkouts of nova-pkgs and of this repository. `demo` stands in for programs of your own: `argv` takes the
 full path of any `.exe`, such as `[ "C:/apps/web.exe" "--port" "8080" ]`.
 
 ```
@@ -166,10 +173,11 @@ services where one requires the other, and not yet with this example.
 
 ### More options
 
-`nix/services.nix` has every option of a service, and `tests/mytest.nix` shows how to
+[`nix/services.nix`](https://github.com/nixcloud/nova-pkgs/blob/systemw/pkgs/by-name/sy/systemw/nix/services.nix)
+of the package has every option of a service, and `tests/mytest.nix` shows how to
 write a module with a `services.NAME.enable` of its own. A switch
 refuses files of the configuration's folder that others than administrators can change.
-What they import from elsewhere, such as this checkout of nova-pkgs, is not checked:
+What they import from elsewhere, such as a checkout of nova-pkgs, is not checked:
 whoever can change that decides what the next switch runs.
 
 ## systemw: switch
@@ -261,6 +269,22 @@ account of nova-nix's service can write the store. Everything else is in
 
 ## Tests
 
-`nova-nix build . -A systemw --store daemon` runs the unit tests. `run.ps1`,
-`update.ps1`, `global.ps1` and `openssh.ps1` in `tests/live` register services on the PC
-and remove them again. They need a window that runs as administrator.
+`default.nix` has nova-pkgs' package build this checkout, in place of the commit the
+package names. That runs the unit tests:
+
+```powershell
+nova-nix build --expr "import C:/path/to/systemW { pkgs = import C:/path/to/nova-pkgs { }; }" --store daemon
+```
+
+The live tests register services on the PC, and remove **every** service of systemw's at
+the end. They need PowerShell 7 as administrator, and run one after another:
+
+```powershell
+foreach ($t in "run", "update", "global", "openssh") { pwsh -File tests\live\$t.ps1 -NovaPkgs C:\path\to\nova-pkgs }
+```
+
+`tests\live\after-boot.ps1` tests a restart, and says how.
+
+## License
+
+systemw is licensed under the [Apache License 2.0](LICENSE).
