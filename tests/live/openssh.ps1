@@ -7,7 +7,7 @@ param([Parameter(Mandatory)][string]$NovaPkgs, [string]$Bin)
 $keys = "$work\authorized_keys".Replace('\', '/')
 function Switch-To($settings) {
     Set-Content "$work\it.nix" "($set).systemw.system { services.openssh = { enable = true; settings.PasswordAuthentication = false; settings.AuthorizedKeysFile = `"$keys`"; extraConfig = `"`"; $settings }; }"
-    $script:said = & "$Bin\systemw.exe" switch "$work\it.nix" 2>&1 | ForEach-Object { "$_" }; $LASTEXITCODE -eq 0
+    $script:said = & "$Bin\novaos-rebuild.exe" switch --file "$work\it.nix" 2>&1 | ForEach-Object { "$_" }; $LASTEXITCODE -eq 0
 }
 $ssh = 'C:\Windows\System32\OpenSSH'
 & "$ssh\ssh-keygen.exe" -q -t ed25519 -N '' -f "$work\key"
@@ -26,6 +26,6 @@ Test-That 'the server starts' ((Switch-To 'ports = [ 2222 ]; listenAddresses = [
 Test-That 'an administrator signs in with a key' ((Invoke-Ssh key 'whoami') -and "$script:said" -match "\\$([regex]::Escape($env:USERNAME))$")
 Test-That 'and has full rights' ((Invoke-Ssh key 'whoami /groups') -and "$script:said" -match 'S-1-16-12288')
 Test-That 'another key is refused' (-not (Invoke-Ssh other 'whoami') -and "$script:said" -match 'Permission denied')
-$script:said = & "$Bin\systemw.exe" remove 2>&1 | ForEach-Object { "$_" }
+$script:said = & "$Bin\novaos-rebuild.exe" remove 2>&1 | ForEach-Object { "$_" }
 Test-That 'remove removes everything' ($LASTEXITCODE -eq 0 -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue))
 Complete-Test

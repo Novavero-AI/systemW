@@ -10,18 +10,21 @@ use std::time::Duration;
 use windows_sys::Win32::System::Services::{SERVICE_QUERY_STATUS, SERVICE_STOPPED};
 
 const USAGE: &str = r"usage:
-  systemw switch [--dry-run]              bring the PC to C:\ProgramData\nova-nix\configuration.nix
-  systemw switch PATH [--dry-run]         bring it to another file, in a window that runs
-                                          as administrator
-  systemw rollback [--to N] [--dry-run]   go to the generation before, or to generation N
-  systemw history                         list the generations
-  systemw edit [NAME.nix]                 edit the configuration, or a file beside it
-  systemw remove [--dry-run]              remove every service of systemw's, and keep the
-                                          generations, logs and state
+  novaos-rebuild switch          bring the PC to C:\ProgramData\nova-nix\configuration.nix
+  novaos-rebuild dry-activate    say what a switch would change
+  novaos-rebuild build           build it and print where it is
+      --rollback                 switch and dry-activate: take the generation before
+      -f, --file FILE            take another file; a switch to it needs a window that
+                                 runs as administrator
+  novaos-rebuild edit [NAME.nix]           edit the configuration, or a file beside it
+  novaos-rebuild list-generations
+  novaos-rebuild rollback [--to N] [--dry-run]    go to the generation before, or to N
+  novaos-rebuild remove [--dry-run]        remove every service of systemw's, and keep the
+                                           generations, logs and state
 Windows asks for the rights of an administrator where they are needed.";
 const ACTIVATE: &str = "systemw-activate";
 const PROGRAMS: [&str; 6] =
-    ["systemw-host.exe", "systemw-manager.exe", "systemw-activate.exe", "systemw.exe", "systemctl.exe", "journalctl.exe"];
+    ["systemw-host.exe", "systemw-manager.exe", "systemw-activate.exe", "novaos-rebuild.exe", "systemctl.exe", "journalctl.exe"];
 
 /// Builds through the daemon, which sandboxes the build, and never by opening
 /// the store directly, which nova-nix would do for an administrator.
@@ -178,7 +181,7 @@ fn switch(path: &str, shown: Option<&str>) -> Result<()> {
 fn own_configuration() -> Result<String> {
     let file = paths::configuration();
     if !file.exists() {
-        return Err(format!("there is no {}; `systemw edit` begins one", file.display()));
+        return Err(format!("there is no {}; `novaos-rebuild edit` begins one", file.display()));
     }
     paths::check_configuration()?;
     Ok(file.display().to_string())
@@ -192,31 +195,35 @@ fn with_rights(arguments: &[&str]) -> Result<()> {
     }
 }
 
-fn switch_to_own(dry_run: bool) -> Result<()> {
+fn switch_to_own() -> Result<()> {
     let file = own_configuration()?;
-    if elevate::held() && !dry_run {
+    if elevate::held() {
         return switch(&file, None);
     }
     let built = build(&file, None)?;
-    println!("{}:", if dry_run { "a switch would do this" } else { "this is to change" });
+    println!("this is to change:");
     look(&built)?;
-    if dry_run {
-        return Ok(());
-    }
     let name = built.file_name().and_then(|n| n.to_str()).ok_or("nova-nix printed no store path")?;
     with_rights(&["switch", "--shown", name])
 }
 
-fn switch_to(path: &str, dry_run: bool) -> Result<()> {
-    if dry_run {
-        let built = build(path, None)?;
-        println!("a switch would do this:");
-        return look(&built);
-    }
+/// Says what a switch to a file would change.
+fn dry_activate(path: &str) -> Result<()> {
+    let built = build(path, None)?;
+    println!("a switch would do this:");
+    look(&built)
+}
+
+fn switch_to(path: &str) -> Result<()> {
     if !elevate::held() {
         return Err(format!("a switch to another file than {} takes a window that runs as administrator", paths::configuration().display()));
     }
     switch(path, None)
+}
+
+fn print_built(path: &str) -> Result<()> {
+    println!("{}", build(path, None)?.display());
+    Ok(())
 }
 
 /// The version in force, whose systemw-activate goes back or removes things.
@@ -243,7 +250,7 @@ fn rollback(to: Option<&str>, dry_run: bool) -> Result<()> {
     tools::provide(&version_now()?)
 }
 
-fn history() {
+fn list_generations() {
     let now = paths::read_current();
     for n in generations() {
         let made = std::fs::metadata(paths::manifest(n)).and_then(|m| m.modified()).ok()
@@ -285,20 +292,26 @@ fn main() {
     let dry_run = args.contains(&"--dry-run");
     args.retain(|a| *a != "--dry-run");
     let result = match args.as_slice() {
-        ["switch"] => switch_to_own(dry_run),
+        ["switch"] if !dry_run => switch_to_own(),
+        ["switch", "--rollback"] if !dry_run => rollback(None, false),
+        ["switch", "-f" | "--file", path] if !asked && !dry_run => switch_to(path),
+        ["dry-activate"] if !dry_run => own_configuration().and_then(|file| dry_activate(&file)),
+        ["dry-activate", "--rollback"] if !dry_run => rollback(None, true),
+        ["dry-activate", "-f" | "--file", path] if !dry_run => dry_activate(path),
+        ["build"] if !dry_run => own_configuration().and_then(|file| print_built(&file)),
+        ["build", "-f" | "--file", path] if !dry_run => print_built(path),
         ["switch", "--shown", name] if asked => own_configuration().and_then(|file| switch(&file, Some(name))),
         ["install", name, from, hash] if asked => edit::install(name, from, hash),
-        ["switch", path] if !asked && !path.starts_with('-') => switch_to(path, dry_run),
         ["rollback"] => rollback(None, dry_run),
         ["rollback", "--to", number] => rollback(Some(number), dry_run),
         ["remove"] => remove(dry_run),
-        ["history"] if !dry_run => Ok(history()),
+        ["list-generations"] if !dry_run => Ok(list_generations()),
         ["edit"] if !dry_run => edit::edit(None),
         ["edit", name] if !dry_run => edit::edit(Some(name)),
         _ => Err(USAGE.into()),
     };
     if let Err(why) = result {
-        eprintln!("systemw: {why}");
+        eprintln!("novaos-rebuild: {why}");
         std::process::exit(1);
     }
 }

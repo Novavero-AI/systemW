@@ -18,7 +18,7 @@ policy, logs, generations and rollback.
 | On NixOS | Here |
 |---|---|
 | `/etc/nixos/configuration.nix` | `C:\ProgramData\nova-nix\configuration.nix` |
-| `nixos-rebuild switch` | `systemw switch` |
+| `nixos-rebuild switch` | `novaos-rebuild switch` |
 | `systemd.services.NAME` | `windows.services.NAME` |
 | `systemctl`, `journalctl` | the same, for the services of the configuration |
 
@@ -54,7 +54,7 @@ policy, logs, generations and rollback.
 
 | Program | Its task |
 |---|---|
-| `systemw` | builds a configuration, switches to it, goes back |
+| `novaos-rebuild` | builds a configuration, switches to it, goes back |
 | `systemctl` | shows and controls services |
 | `journalctl` | reads logs |
 | `systemw-host` | runs one service's program |
@@ -84,19 +84,19 @@ which nova-pkgs has in its `lib`.
    $env:PATH = "$b;$env:PATH"
    ```
 
-3. `systemw edit` begins a configuration, and `systemw switch` brings the PC to it.
+3. `novaos-rebuild edit` begins a configuration, and `novaos-rebuild switch` brings the PC to it.
 
-The first `switch` puts `systemw`, `systemctl` and `journalctl` on the PATH of every new
+The first `switch` puts `novaos-rebuild`, `systemctl` and `journalctl` on the PATH of every new
 terminal, and sets up the services `systemw-manager` and `systemw-activate`. The tools are
 those of the generation in force, through the link `C:\Program Files\systemw\bin`.
 
 ## Configure
 
 One file says which services the PC has: `C:\ProgramData\nova-nix\configuration.nix`,
-which only administrators can change. `systemw edit` opens it in `VISUAL`, `EDITOR` or
-Notepad, without rights, and saves it with them once it evaluates. `systemw edit web.nix`
+which only administrators can change. `novaos-rebuild edit` opens it in `VISUAL`, `EDITOR` or
+Notepad, without rights, and saves it with them once it evaluates. `novaos-rebuild edit web.nix`
 does so with a file beside it, for `imports = [ ./web.nix ];`. Nothing secret belongs in
-these files, since every user can read them. `systemw switch` does this with the file:
+these files, since every user can read them. `novaos-rebuild switch` does this with the file:
 
 1. nova-nix evaluates it, checks the options, and builds the programs and a *generation*,
    which is a list of all services.
@@ -153,7 +153,7 @@ your checkouts of nova-pkgs and of this repository. `demo` stands in for program
 full path of any `.exe`, such as `[ "C:/apps/web.exe" "--port" "8080" ]`.
 
 ```
-> systemw switch
+> novaos-rebuild switch
 started nix-database         ready after three seconds
 started nix-migrate
 started nix-web
@@ -180,20 +180,33 @@ refuses files of the configuration's folder that others than administrators can 
 What they import from elsewhere, such as a checkout of nova-pkgs, is not checked:
 whoever can change that decides what the next switch runs.
 
-## systemw: switch
+## novaos-rebuild: switch
 
 ```
-systemw edit [NAME.nix]            edit the configuration, or a file beside it
-systemw switch [--dry-run]         bring the PC to it, or say what that would change
-systemw switch PATH                use another file, in a window that runs as administrator
-systemw rollback [--to N]          go to the generation before, or to generation N
-systemw history                    list the generations
-systemw remove                     remove all services and the tools from the PATH;
-                                   logs, state and generations stay
+novaos-rebuild switch                 bring the PC to the configuration
+novaos-rebuild dry-activate           say what a switch would change
+novaos-rebuild build                  build it and print where it is
+novaos-rebuild switch --rollback      go to the generation before
+novaos-rebuild rollback --to N        go to generation N
+novaos-rebuild list-generations       list the generations
+novaos-rebuild edit [NAME.nix]        edit the configuration, or a file beside it
+novaos-rebuild remove                 remove all services and the tools from the PATH;
+                                      logs, state and generations stay
 ```
 
-Windows asks for the rights of an administrator where they are needed. Before that,
-`switch` builds and shows what would change. The run with rights reads the file and
+The words are those of `nixos-rebuild`; `remove` and `rollback --to` are additions.
+`test` and `boot` are not there yet. `switch`, `dry-activate` and `build` take another
+file with `--file FILE`, and a switch to it takes a window that runs as administrator.
+
+| The terminal | What `switch` does |
+|---|---|
+| runs as administrator | switches at once |
+| does not | shows what would change, and Windows asks |
+| cannot show the prompt | ends with an error, and nothing has changed |
+
+`build`, `dry-activate` and `list-generations` never ask.
+
+The run with rights reads the file and
 builds it again, and stops where the result is not the one that was shown.
 
 A service that is taken out of the configuration is removed by the next switch.

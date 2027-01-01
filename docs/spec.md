@@ -1,10 +1,10 @@
 # systemw: services for a whole Windows PC, from one file
 
 This is the working specification of systemw. It says what is there, what is to
-be built, and what nova-nix needs for `nova-nix pc switch --system`. The programs
-are in this repository. The package and its options are in nova-pkgs, for now on the
-branch `systemw` of `nixcloud/nova-pkgs`; paths in `lib`, `pkgs`, `NOTICE` and
-`LICENSES` below are nova-pkgs'.
+be built, and how it goes together with `nova-nix pc`. The programs are in this
+repository. The package and its options are in nova-pkgs, for now on the branch
+`systemw` of `nixcloud/nova-pkgs`; paths in `lib`, `pkgs`, `NOTICE` and `LICENSES`
+below are nova-pkgs'.
 
 ## Goal
 
@@ -21,15 +21,15 @@ pkgs.systemw.system {
 }
 ```
 
-There are two scopes, with one command and the same verbs:
+There are two scopes, each with a command of its own, as on NixOS:
 
 | | System | User |
 |---|---|---|
-| Like | `configuration.nix` on NixOS | home-manager |
+| On NixOS | `nixos-rebuild switch` | `home-manager switch` |
 | File | `C:\ProgramData\nova-nix\configuration.nix` | `%APPDATA%\nova-nix\pc.nix` |
 | Holds | services, later the firewall | programs, files, variables, registry values |
 | Written by | administrators | the user |
-| Command | `nova-nix pc switch --system` | `nova-nix pc switch` |
+| Command | `novaos-rebuild switch` | `nova-nix pc switch` |
 | Done by | systemw | nova-nix |
 
 Services are not in a user's file, for three reasons. A port can be had once, and
@@ -45,7 +45,7 @@ renamed as it moved here:
 
 | Before | Now | What it is |
 |---|---|---|
-| `nova-system` | `systemw` | switch, rollback, history, uninstall |
+| `nova-system` | `novaos-rebuild` | builds, switches, goes back, edits, removes |
 | `nova-activate` | `systemw-activate` | the service that does a switch, as SYSTEM |
 | `nova-manager` | `systemw-manager` | the service that runs timers and ordered starts |
 | `nova-host` | `systemw-host` | runs a console program as a service, one for each |
@@ -138,13 +138,20 @@ older programs too.
 
 | Command | What it does | Rights |
 |---|---|---|
-| `systemw switch [PATH] [--dry-run]` | builds the file and switches to it | the prompt; none for a dry run |
-| `systemw rollback [--to N] [--dry-run]` | goes to an earlier generation | the prompt |
-| `systemw history` | lists the generations | none |
-| `systemw edit` | edits the file as `sudoedit` does | the prompt, to save |
-| `systemw remove` | removes every service that systemw made | the prompt |
+| `novaos-rebuild switch [--file FILE]` | builds the file and switches to it | the prompt |
+| `novaos-rebuild dry-activate [--file FILE]` | says what a switch would change | none |
+| `novaos-rebuild build [--file FILE]` | builds it and prints where it is | none |
+| `novaos-rebuild switch --rollback` | goes to the generation before | the prompt |
+| `novaos-rebuild rollback [--to N] [--dry-run]` | goes to an earlier generation | the prompt; none for a dry run |
+| `novaos-rebuild list-generations` | lists the generations | none |
+| `novaos-rebuild edit [NAME.nix]` | edits a file as `sudoedit` does | the prompt, to save |
+| `novaos-rebuild remove [--dry-run]` | removes every service that systemw made | the prompt; none for a dry run |
 
-`systemw edit` copies the file to a folder of the user's, starts the user's
+The words are those of `nixos-rebuild`, but for `rollback --to` and `remove`. Its `test`
+and `boot` are not there yet: a generation that is not kept over a restart, and one that
+waits for it, take a change to `systemw-activate`.
+
+`novaos-rebuild edit` copies the file to a folder of the user's, starts the user's
 editor on the copy without rights, evaluates the result, and puts it in place
 with rights. A file that does not evaluate is not put in place.
 
@@ -156,7 +163,7 @@ with rights. A file that does not evaluate is not put in place.
   the protected file itself and builds it again, so another program of the user's
   cannot hand it a different one. If what it builds is not what was shown, it
   stops and says so.
-- `switch PATH` therefore takes a window that already runs as administrator.
+- `switch --file` therefore takes a window that already runs as administrator.
 - An administrator who signs in over the OpenSSH of Windows normally has full
   rights and gets no prompt.
 - `C:\ProgramData\nova-nix` is made with a list of its own, since any user can
@@ -180,27 +187,15 @@ They take the words of systemd, for the parts that exist here:
   `1 hour ago` or `-1h`.
 - The manager's log is `journalctl -u systemw-manager`.
 
-## What nova-nix needs for --system
+## Beside nova-nix pc
 
-Everything above works without a change to nova-nix. `--system` is a handover:
+`novaos-rebuild` is to `nova-nix pc` what `nixos-rebuild` is to `home-manager`: one is for
+the PC and one for a user, each with generations of its own. So nova-nix needs no change.
+It was planned before that `nova-nix pc switch --system` hands over to systemw. That
+would have been one command for both, but one that asks for rights in one scope and
+refuses them in the other, which `pc` does, and a part in Haskell to keep in step.
 
-1. `pc switch --system [--dry-run]` builds
-   `C:\ProgramData\nova-nix\configuration.nix` through the daemon.
-2. It reads `package` in the `manifest.json` of the result.
-3. It runs `<package>\bin\systemw.exe switch [--dry-run]` in the same console and
-   exits with its status. systemw asks for rights itself.
-4. `pc rollback --system [--to N]`, `pc history --system` and
-   `pc remove --system` run `C:\Program Files\systemw\bin\systemw.exe` with the
-   same verb and flags. Where it is not there, nothing was ever switched to.
-
-What changes in nova-nix:
-
-- `pc` refuses to run as administrator (`userSessionRefusal` in `Nix.Pc.User`).
-  That stays for a user's settings and must not apply to `--system`.
-- The flag, its place in `cli/Nix/Cli/Reference.hs`, tests, and a file in
-  `changelog.d/`.
-- The record and generations of a user's settings are not touched: the two
-  scopes have separate generations.
+The programs here, `novaos-rebuild` among them, are in Rust and stay so.
 
 nova-nix's CI pins a commit of nova-pkgs, so the package lands there first.
 
@@ -308,7 +303,8 @@ sandbox.
    rights, and so never sees it.
 4. **openssh and nova-nix**, as their sections say. **Done**, but for the tests that
    those sections name.
-5. **`--system` in nova-nix.** It can start once its design is agreed.
+5. **`novaos-rebuild`**, in place of the command `systemw` and of a
+   `nova-nix pc switch --system`. **Done.**
 6. **The firewall**, a section of its own in the manifest. Rules are derived from
    the configuration, such as `services.openssh.openFirewall` and
    `networking.firewall.allowedTCPPorts`. They are limited to the service they
@@ -330,6 +326,4 @@ Pull requests to nova-pkgs, each one change:
    (`pc/read-settings.nix`), without `mkOption`, `mkIf` and `mkDefault`. With the
    module system in `lib` there are two. Proposed: `pc` stays as it is, and may
    move to the module system later.
-2. **How `--system` is integrated**: the name of the flag, that `pc` runs
-   something that asks for rights, and the handover above.
-3. **Who writes step 5.** nova-pkgs has no GHC.
+2. **The name `novaos-rebuild`**, and that the PC and a user have a command each.

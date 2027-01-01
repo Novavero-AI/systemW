@@ -1,11 +1,11 @@
-//! `systemw edit`: the configuration's files, edited without rights and put in
+//! `novaos-rebuild edit`: the configuration's files, edited without rights and put in
 //! place with them, as sudoedit does.
 use crate::{elevate, paths, win, Result};
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const TEMPLATE: &str = r#"# The services of this PC. `systemw switch` brings the PC to what this file says.
+const TEMPLATE: &str = r#"# The services of this PC. `novaos-rebuild switch` brings the PC to what this file says.
 let
   # nova-pkgs at one commit: https://github.com/Novavero-AI/nova-pkgs
   pkgs = import C:/path/to/nova-pkgs { };
@@ -136,7 +136,7 @@ pub fn edit(name: Option<&str>) -> Result<()> {
         return Err(kept(format!("{name} was not saved")));
     }
     let _ = std::fs::remove_dir_all(&folder);
-    println!("saved {}; `systemw switch` brings the PC to it", paths::configuration_dir().join(name).display());
+    println!("saved {}; `novaos-rebuild switch` brings the PC to it", paths::configuration_dir().join(name).display());
     Ok(())
 }
 

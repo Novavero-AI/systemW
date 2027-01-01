@@ -57,8 +57,8 @@ Test-That 'services run on without the manager' ((Get-Program web) -eq $web -and
 $had = & $runs; Start-Service systemw-manager
 Test-That 'timers go on with the manager' (Wait-Until 13 { (& $runs) -gt $had })
 
-$null = & "$Bin\systemw.exe" rollback 2>&1
+$null = & "$Bin\novaos-rebuild.exe" switch --rollback 2>&1
 Test-That 'rollback goes to the generation before' ($LASTEXITCODE -eq 0 -and (Get-Reply 9321) -and -not (Get-State web))
-$null = & "$Bin\systemw.exe" remove 2>&1
+$null = & "$Bin\novaos-rebuild.exe" remove 2>&1
 Test-That 'remove removes everything' ($LASTEXITCODE -eq 0 -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue) -and -not (Get-Process mytest, systemw-host -ErrorAction SilentlyContinue))
 Complete-Test

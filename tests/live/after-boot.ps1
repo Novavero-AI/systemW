@@ -2,7 +2,7 @@
 #   tests\live\after-boot.ps1 -NovaPkgs DIR -Before   switches to all.nix
 #   restart Windows, and wait two minutes
 #   tests\live\after-boot.ps1 -NovaPkgs DIR           looks at what runs
-# It leaves the services, which `systemw remove` removes.
+# It leaves the services, which `novaos-rebuild remove` removes.
 param([Parameter(Mandatory)][string]$NovaPkgs, [string]$Bin, [switch]$Before)
 . "$PSScriptRoot\common.ps1"
 if ($Before) { Test-That 'the services are set up' (Switch-To all); Complete-Test; exit }

@@ -20,12 +20,12 @@ Test-That 'its next start uses the new host' ((Get-Path nix-mytest) -notlike "*$
 Test-That 'the tools are the new ones' ((Get-Tools) -and (Get-Tools) -ne $tools)
 Restart-Service nix-mytest
 Test-That 'and it starts with it' ((Get-Service nix-mytest).Status -eq 'Running')
-$null = & "$Bin\systemw.exe" rollback 2>&1
+$null = & "$Bin\novaos-rebuild.exe" rollback 2>&1
 Test-That 'rollback brings the old manager back' ((Get-Service nix-mytest).Status -eq "Running" -and -not (Get-Service nix-db -ErrorAction SilentlyContinue) -and (Get-Path systemw-manager) -eq $was -and (Get-Service systemw-manager).Status -eq 'Running')
 Test-That 'and the old tools' ((Get-Tools) -eq $tools)
 
 # `all` takes over 3 s, for db to be ready. Its systemw-activate is ended meanwhile.
-$job = Start-Process "$Bin\systemw.exe" -ArgumentList 'switch', "`"$(Get-File all)`"" -PassThru -WindowStyle Hidden
+$job = Start-Process "$Bin\novaos-rebuild.exe" -ArgumentList 'switch', '--file', "`"$(Get-File all)`"" -PassThru -WindowStyle Hidden
 $end = (Get-Date).AddSeconds(60)
 while ((Get-Date) -lt $end -and (Get-Service nix-db -ErrorAction SilentlyContinue).Status -ne 'StartPending') { Start-Sleep -Milliseconds 50 }
 Stop-Process -Id (Get-Service-Pid systemw-activate) -Force
@@ -35,7 +35,7 @@ while ((Get-Date) -lt $end -and (Test-Path C:\ProgramData\systemw\journal.json))
 Start-Sleep 1
 Test-That 'Windows starts it again, and it goes back' (-not (Test-Path C:\ProgramData\systemw\journal.json) -and -not (Get-Service nix-db, nix-web, nix-cache, nix-bound, nix-job, nix-setup -ErrorAction SilentlyContinue) -and (Get-Service nix-mytest).Status -eq 'Running')
 if (-not $job.HasExited) { $job.WaitForExit(20000) | Out-Null }
-$null = & "$Bin\systemw.exe" remove 2>&1
+$null = & "$Bin\novaos-rebuild.exe" remove 2>&1
 Test-That 'remove removes everything' ($LASTEXITCODE -eq 0 -and -not (Get-Service nix-*, systemw-manager, systemw-activate -ErrorAction SilentlyContinue))
 Test-That 'and leaves the PATH as it was' ((Get-StoredPath) -ceq ($pathBefore.Split(';') -ne 'C:\Program Files\systemw\bin' -join ';') -and -not (Get-Tools))
 Complete-Test

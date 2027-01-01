@@ -73,7 +73,7 @@ fn on_path(there: bool) -> Result<()> {
         let what = wide("Environment");
         unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, what.as_ptr() as _, SMTO_ABORTIFHUNG, 1000, null_mut()) };
         if there {
-            println!("systemw, systemctl and journalctl are on the PATH of new terminals");
+            println!("novaos-rebuild, systemctl and journalctl are on the PATH of new terminals");
         }
     }
     Ok(())

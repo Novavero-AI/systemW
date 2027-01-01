@@ -29,7 +29,7 @@ pub fn tools() -> PathBuf {
 pub fn configuration_dir() -> PathBuf {
     PathBuf::from(r"C:\ProgramData\nova-nix")
 }
-/// What `systemw switch` builds where it is given no path.
+/// What `novaos-rebuild switch` builds where it is given no path.
 pub fn configuration() -> PathBuf {
     configuration_dir().join("configuration.nix")
 }
@@ -44,7 +44,7 @@ pub fn check_configuration() -> Result<()> {
     let folder = configuration_dir();
     let files = crate::edit::files_in(&folder)?;
     [folder].iter().chain(&files).try_for_each(|f| win::only_administrators_change(f))
-        .map_err(|why| format!("{why}; `systemw edit` saves files as they have to be"))
+        .map_err(|why| format!("{why}; `novaos-rebuild edit` saves files as they have to be"))
 }
 /// nova-nix, without the variables that would have it read what is not in the
 /// configuration, such as NIX_PATH.

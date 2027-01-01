@@ -73,7 +73,7 @@ fn is_active(scm: &Scm, names: &[&str]) -> Result<i32> {
 fn declared(verb: &str, names: &[&str]) -> String {
     let name = names.first().copied().unwrap_or("NAME");
     format!(
-        "{verb} changes nothing here: the configuration says which services there are.\nSet windows.services.{name}.enable = {}; or the enable of its own module in\n{}, and run systemw switch",
+        "{verb} changes nothing here: the configuration says which services there are.\nSet windows.services.{name}.enable = {}; or the enable of its own module in\n{}, and run novaos-rebuild switch",
         verb == "enable", paths::configuration().display()
     )
 }
